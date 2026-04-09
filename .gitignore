@@ -1,0 +1,9 @@
+data/
+logs/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+venv/
+Taller 2 Proceso ETL con los dataset de Airbnb.pdf
