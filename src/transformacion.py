@@ -1,5 +1,8 @@
-import pandas as pd
+import time
+
 import numpy as np
+import pandas as pd
+
 
 class Transformacion:
     """
@@ -80,9 +83,14 @@ class Transformacion:
             df[f'{columna}_clean'] = np.nan
             return df
 
-        # Si hay datos, proceder con limpieza
+        # Si hay datos, proceder con limpieza usando .str.replace() vectorizado
         original_nulos = df[columna].isnull().sum()
-        df[f'{columna}_clean'] = df[columna].replace({'\$': '', ',': ''}, regex=True)
+        df[f'{columna}_clean'] = (
+            df[columna]
+            .astype(str)
+            .str.replace(r'[\$,]', '', regex=True)
+            .str.strip()
+        )
         df[f'{columna}_clean'] = pd.to_numeric(df[f'{columna}_clean'], errors='coerce')
         nuevos_nulos = df[f'{columna}_clean'].isnull().sum()
         self._log(f"Precios: nulos originales={original_nulos}, después={nuevos_nulos}")
@@ -109,17 +117,17 @@ class Transformacion:
         q1 = datos_validos.quantile(0.33)
         q2 = datos_validos.quantile(0.66)
 
-        def categorizar(valor):
-            if pd.isna(valor):
-                return 'desconocido'
-            elif valor <= q1:
-                return 'bajo'
-            elif valor <= q2:
-                return 'medio'
-            else:
-                return 'alto'
+        # Operacion vectorizada con np.select en lugar de .apply() fila por fila.
+        # Esto es critico para colecciones grandes como Calendar (~10M filas):
+        # .apply() con funcion Python toma minutos; np.select toma milisegundos.
+        condiciones = [
+            df[columna].isna(),
+            df[columna] <= q1,
+            df[columna] <= q2,
+        ]
+        categorias = ['desconocido', 'bajo', 'medio']
+        df['price_category'] = np.select(condiciones, categorias, default='alto')
 
-        df['price_category'] = df[columna].apply(categorizar)
         self._log(f"Rangos de precio: bajo ≤ {q1:.2f}, medio ≤ {q2:.2f}, alto > {q2:.2f}")
         return df
 
@@ -166,6 +174,7 @@ class Transformacion:
         """
         Aplica todas las transformaciones a Listings.
         """
+        inicio = time.perf_counter()
         self._log("=== Transformando Listings ===", "INFO")
         # Limpieza de precios (aunque vacíos)
         df = self.limpiar_precios(df, 'price')
@@ -182,32 +191,48 @@ class Transformacion:
             self._log(f"Se limitaron {antes_outliers} valores de minimum_nights a 100")
         # Eliminar duplicados
         df = self.eliminar_duplicados(df, subset=['id'])
-        self._log(f"Listings transformado: {df.shape[0]} filas, {df.shape[1]} columnas")
+        self._log(
+            f"Listings transformado: {df.shape[0]} filas, {df.shape[1]} columnas "
+            f"en {time.perf_counter() - inicio:.1f}s"
+        )
         return df
 
     def transformar_calendar(self, df: pd.DataFrame) -> pd.DataFrame:
         """
-        Transforma Calendar: fechas, disponibilidad, elimina columnas vacías.
+        Transforma Calendar: fechas, disponibilidad, elimina columnas vacias.
+
+        Aplica tipos de datos categoricos en columnas de baja cardinalidad
+        (available, price_category) para reducir el consumo de memoria
+        en un DataFrame de ~10M filas.
         """
+        inicio = time.perf_counter()
         self._log("=== Transformando Calendar ===", "INFO")
         if 'date' in df.columns:
             df = self.normalizar_fechas(df, 'date')
         if 'available' in df.columns:
             df['available'] = df['available'].map({'t': True, 'f': False})
             self._log("Columna 'available' convertida a booleano")
-        # Limpieza de precios (aunque vacíos)
+        # Limpieza de precios (aunque estén vacíos)
         df = self.limpiar_precios(df, 'price')
         df = self.categorizar_precios(df, 'price_clean')
-        # Eliminar columnas con >50% faltantes (se irá price si está vacía)
+        # Optimizacion de memoria: columnas categoricas para baja cardinalidad
+        if 'price_category' in df.columns:
+            df['price_category'] = df['price_category'].astype('category')
+            self._log("Columna 'price_category' convertida a tipo category")
+        # Eliminar columnas con >50% faltantes (se eliminara price si esta vacía)
         df = self.eliminar_columnas_alto_faltante(df, umbral=50.0)
         df = self.eliminar_duplicados(df, subset=['listing_id', 'date'])
-        self._log(f"Calendar transformado: {df.shape[0]} filas, {df.shape[1]} columnas")
+        self._log(
+            f"Calendar transformado: {df.shape[0]} filas, {df.shape[1]} columnas "
+            f"en {time.perf_counter() - inicio:.1f}s"
+        )
         return df
 
     def transformar_reviews(self, df: pd.DataFrame) -> pd.DataFrame:
         """
         Transforma Reviews: fechas, elimina nulos en reviewer_name.
         """
+        inicio = time.perf_counter()
         self._log("=== Transformando Reviews ===", "INFO")
         if 'date' in df.columns:
             df = self.normalizar_fechas(df, 'date')
@@ -216,7 +241,10 @@ class Transformacion:
         despues = len(df)
         self._log(f"Se eliminaron {antes - despues} filas por reviewer_name nulo")
         df = self.eliminar_duplicados(df, subset=['listing_id', 'reviewer_id', 'date'])
-        self._log(f"Reviews transformado: {df.shape[0]} filas, {df.shape[1]} columnas")
+        self._log(
+            f"Reviews transformado: {df.shape[0]} filas, {df.shape[1]} columnas "
+            f"en {time.perf_counter() - inicio:.1f}s"
+        )
         return df
 
     # --------------------------------------------------------------
@@ -225,12 +253,21 @@ class Transformacion:
     def ejecutar_transformacion(self, listings_df, calendar_df, reviews_df):
         """
         Ejecuta todas las transformaciones y retorna los DataFrames limpios.
+
+        Listings y Reviews reciben .copy() porque son DataFrames pequenos y
+        se pueden reutilizar en el scope del llamador. Calendar NO recibe
+        .copy() para evitar duplicar ~2-4 GB en memoria con 10M filas;
+        este DataFrame no se reutiliza despues de llamar esta funcion.
         """
-        self._log("Iniciando proceso completo de transformación", "INFO")
+        inicio_total = time.perf_counter()
+        self._log("Iniciando proceso completo de transformacion", "INFO")
         listings_clean = self.transformar_listings(listings_df.copy())
-        calendar_clean = self.transformar_calendar(calendar_df.copy())
+        calendar_clean = self.transformar_calendar(calendar_df)
         reviews_clean = self.transformar_reviews(reviews_df.copy())
-        self._log("Transformación completada exitosamente", "INFO")
+        self._log(
+            f"Transformacion completada en {time.perf_counter() - inicio_total:.1f}s",
+            "INFO",
+        )
         return listings_clean, calendar_clean, reviews_clean
 
     def obtener_log(self):

@@ -1,23 +1,60 @@
-# PROCESO DE ETL CON DATASETS DE AIRBNB
+# PROCESO ETL CON DATASETS DE AIRBNB
 
 Elaborado por: Felipe Londoño García, Marlon García Sepúlveda y Andrés Felipe Villa Calderón - Grupo 190304015-1
 
-El presente proyecto tiene como objetivo aplicar los conceptos de un proceso ETL sobre unos datasets de Airbnb de Ciudad Autónoma de Buenos Aires. Los datasets deben estar alojados en una base datos de MongoDB para que sen extraidos, transformados y cargados mediante un flujo automatizado de Python.
-Por favor leer el presente archivo para una correcta ejecución del proyecto.
+Este proyecto implementa un flujo ETL para datos de Airbnb de Ciudad Autónoma de Buenos Aires:
+1. Extracción desde MongoDB.
+2. Transformación de cada colección.
+3. Carga en SQLite y exportación a XLSX.
 
-## Parámetros
-Nombre de la base de datos: AirbnbBuenosAires
-URI de conexión: mongodb://localhost:27017/
-Nombre de las colecciones: Listings, Reviews, Calendar
+## Parámetros del proyecto
 
-## Fase de Extracción
+- Base de datos MongoDB: AirbnbBuenosAires
+- URI por defecto: mongodb://localhost:27017/
+- Colecciones esperadas: Listings, Reviews, Calendar
 
-Antes de ejecutar la clase de extracción, asegúrese de crear un entorno virtual y de tener instaladas las siguientes librerías:
-Inicialización del entorno virtual: `python -m venv venv`. Después ejecute en CMD: `venv\Scripts\activate.bat`
-Librería pandas: `pip install pandas`
-Librería pymongo: `pip install pandas pymongo`
+## Prerrequisitos
 
-Para ejecutar la clase main.py que ejecuta la clase de extracción, ejecutar en la terminal de comandos:
-`python src/main.py --db AirbnbBuenosAires`
+- Python 3.10 o superior.
+- MongoDB local activo con la base AirbnbBuenosAires.
+- Entorno virtual recomendado para ejecutar el flujo.
+- sqlite3 no requiere instalación adicional porque hace parte de la librería estándar de Python.
 
-Una vez se realiza la extracción, se creará una carpeta "logs" (en caso de que no esté creada inicialmente), donde se almacenará el detalle de las operaciones realizadas por el script.
+## Instalación
+
+1. Crear entorno virtual:
+
+	python -m venv venv
+
+2. Activar entorno virtual:
+
+	- PowerShell: venv\Scripts\Activate.ps1
+	- CMD: venv\Scripts\activate.bat
+
+3. Instalar dependencias:
+
+	pip install -r requirements.txt
+
+## Ejecución
+
+Ejecutar el flujo completo ETL:
+
+python src/main.py --db AirbnbBuenosAires
+
+También puede ajustar URI y base:
+
+python src/main.py --uri mongodb://localhost:27017/ --db AirbnbBuenosAires
+
+## Salidas esperadas
+
+Al finalizar una corrida exitosa se generan:
+
+- Carpeta logs con archivo tipo logs/log_YYYYMMDD_HHMM.txt.
+- Archivo SQLite en output/airbnb.db con tablas:
+  - listings_clean
+  - reviews_clean
+  - calendar_clean
+- Archivos Excel en output:
+  - listings_clean.xlsx
+  - reviews_clean.xlsx
+  - calendar_clean.xlsx
