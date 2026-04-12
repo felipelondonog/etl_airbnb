@@ -3,11 +3,32 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
+import time
 
 import pandas as pd
 
 
 class Carga:
+    """
+    Clase responsable de la etapa de Carga del proceso ETL.
+
+    Inserta los DataFrames transformados en una base de datos SQLite,
+    verifica la integridad de los registros cargados y exporta los datos
+    a archivos XLSX. Todos los eventos principales se registran en logs.
+
+    Atributos de clase
+    ------------------
+    TABLA_LISTINGS : str
+        Nombre de la tabla SQLite para Listings.
+    TABLA_REVIEWS : str
+        Nombre de la tabla SQLite para Reviews.
+    TABLA_CALENDAR : str
+        Nombre de la tabla SQLite para Calendar.
+    MAX_FILAS_EXCEL : int
+        Limite de filas por hoja en Excel (1.048.576).
+    PATRON_CARACTERES_ILEGALES_EXCEL : re.Pattern
+        Patron regex para eliminar caracteres de control ilegales en Excel.
+    """
 
     TABLA_LISTINGS = "listings_clean"
     TABLA_REVIEWS = "reviews_clean"
@@ -36,34 +57,45 @@ class Carga:
     def cargar_sqlite(self) -> None:
 
         self.logger.info("Iniciando carga en SQLite: %s", self.db_path)
+        inicio_total = time.perf_counter()
 
         try:
             with sqlite3.connect(self.db_path) as conn:
+                inicio = time.perf_counter()
                 self.df_listings.to_sql(
                     self.TABLA_LISTINGS,
                     conn,
                     if_exists="replace",
                     index=False,
+                    chunksize=100_000,
                 )
                 self.logger.info(
-                    "Tabla '%s' cargada en SQLite: %s filas",
+                    "Tabla '%s' cargada: %s filas en %.1fs",
                     self.TABLA_LISTINGS,
                     len(self.df_listings),
+                    time.perf_counter() - inicio,
                 )
 
+                inicio = time.perf_counter()
                 self.df_reviews.to_sql(
                     self.TABLA_REVIEWS,
                     conn,
                     if_exists="replace",
                     index=False,
+                    chunksize=100_000,
                 )
                 self.logger.info(
-                    "Tabla '%s' cargada en SQLite: %s filas",
+                    "Tabla '%s' cargada: %s filas en %.1fs",
                     self.TABLA_REVIEWS,
                     len(self.df_reviews),
+                    time.perf_counter() - inicio,
                 )
 
-                self.logger.info("Cargando Calendar por lotes (chunksize=100000)...")
+                self.logger.info(
+                    "Cargando Calendar por lotes (chunksize=100.000, %s filas)...",
+                    len(self.df_calendar),
+                )
+                inicio = time.perf_counter()
                 self.df_calendar.to_sql(
                     self.TABLA_CALENDAR,
                     conn,
@@ -72,18 +104,24 @@ class Carga:
                     chunksize=100_000,
                 )
                 self.logger.info(
-                    "Tabla '%s' cargada en SQLite: %s filas",
+                    "Tabla '%s' cargada: %s filas en %.1fs",
                     self.TABLA_CALENDAR,
                     len(self.df_calendar),
+                    time.perf_counter() - inicio,
                 )
 
         except Exception as error:
             self.logger.error("Error durante la carga en SQLite: %s", error)
             raise
 
+        self.logger.info(
+            "Carga SQLite completada en %.1fs",
+            time.perf_counter() - inicio_total,
+        )
+
     def verificar_carga(self) -> None:
 
-        self.logger.info("Iniciando verificación de carga en SQLite")
+        self.logger.info("Iniciando verificacion de carga en SQLite")
 
         filas_esperadas = {
             self.TABLA_LISTINGS: len(self.df_listings),
@@ -94,12 +132,14 @@ class Carga:
         try:
             with sqlite3.connect(self.db_path) as conn:
                 for tabla, esperado in filas_esperadas.items():
-                    cursor = conn.execute(f"SELECT COUNT(*) FROM {tabla}")
+                    cursor = conn.execute(
+                        "SELECT COUNT(*) FROM " + tabla  # noqa: S608
+                    )
                     cargado = int(cursor.fetchone()[0])
 
                     if cargado == esperado:
                         self.logger.info(
-                            "Verificación correcta para '%s': %s registros",
+                            "Verificacion correcta para '%s': %s registros",
                             tabla,
                             cargado,
                         )
@@ -112,7 +152,7 @@ class Carga:
                         )
 
         except Exception as error:
-            self.logger.error("Error durante la verificación de carga: %s", error)
+            self.logger.error("Error durante la verificacion de carga: %s", error)
             raise
 
     def _exportar_dataframe_en_xlsx(
@@ -121,38 +161,59 @@ class Carga:
         ruta_archivo: str,
         prefijo_hoja: str,
     ) -> None:
-
         max_filas_datos = self.MAX_FILAS_EXCEL - 1
         total_filas = len(dataframe)
+        writer_options = {"options": {"strings_to_urls": False}}
 
         if total_filas <= max_filas_datos:
-            dataframe.to_excel(ruta_archivo, index=False, engine="openpyxl")
+            inicio = time.perf_counter()
+            with pd.ExcelWriter(
+                ruta_archivo, engine="xlsxwriter", engine_kwargs=writer_options
+            ) as writer:
+                dataframe.to_excel(writer, index=False, sheet_name=prefijo_hoja[:31])
+            self.logger.info(
+                "Archivo '%s' escrito con %s filas en %.1fs",
+                ruta_archivo,
+                total_filas,
+                time.perf_counter() - inicio,
+            )
             return
 
         total_hojas = (total_filas + max_filas_datos - 1) // max_filas_datos
         self.logger.info(
-            "El archivo '%s' excede el límite por hoja y se exportará en %s hojas.",
-            ruta_archivo,
+            "El DataFrame supera el limite por hoja. Se exportara en %s hojas.",
             total_hojas,
         )
 
-        with pd.ExcelWriter(ruta_archivo, engine="openpyxl") as writer:
-            for numero_hoja, inicio in enumerate(
+        inicio_total = time.perf_counter()
+        with pd.ExcelWriter(
+            ruta_archivo, engine="xlsxwriter", engine_kwargs=writer_options
+        ) as writer:
+            for numero_hoja, inicio_fila in enumerate(
                 range(0, total_filas, max_filas_datos),
                 start=1,
             ):
-                fin = min(inicio + max_filas_datos, total_filas)
-                hoja = f"{prefijo_hoja}_{numero_hoja}"
-                dataframe.iloc[inicio:fin].to_excel(
+                fin_fila = min(inicio_fila + max_filas_datos, total_filas)
+                nombre_hoja = f"{prefijo_hoja}_{numero_hoja}"
+                inicio = time.perf_counter()
+                dataframe.iloc[inicio_fila:fin_fila].to_excel(
                     writer,
                     index=False,
-                    sheet_name=hoja,
+                    sheet_name=nombre_hoja,
                 )
                 self.logger.info(
-                    "Hoja '%s' exportada con %s filas.",
-                    hoja,
-                    fin - inicio,
+                    "Hoja '%s' exportada: %s filas [%s/%s] en %.1fs",
+                    nombre_hoja,
+                    fin_fila - inicio_fila,
+                    numero_hoja,
+                    total_hojas,
+                    time.perf_counter() - inicio,
                 )
+
+        self.logger.info(
+            "Exportacion multi-hoja completada en %.1fs",
+            time.perf_counter() - inicio_total,
+        )
 
     @classmethod
     def _sanear_texto_para_excel(cls, valor: object) -> object:
@@ -166,16 +227,20 @@ class Carga:
             return dataframe
 
         dataframe_sanitizado = dataframe.copy(deep=False)
+        patron = self.PATRON_CARACTERES_ILEGALES_EXCEL.pattern
+
         for columna in columnas_texto:
-            dataframe_sanitizado[columna] = dataframe_sanitizado[columna].map(
-                self._sanear_texto_para_excel
+            dataframe_sanitizado[columna] = (
+                dataframe_sanitizado[columna]
+                .astype(str)
+                .str.replace(patron, "", regex=True)
             )
 
         dataframe_sanitizado.columns = [
-            self._sanear_texto_para_excel(columna)
-            if isinstance(columna, str)
-            else columna
-            for columna in dataframe_sanitizado.columns
+            self.PATRON_CARACTERES_ILEGALES_EXCEL.sub("", col)
+            if isinstance(col, str)
+            else col
+            for col in dataframe_sanitizado.columns
         ]
         return dataframe_sanitizado
 
@@ -187,16 +252,24 @@ class Carga:
             "calendar_clean.xlsx": (self.df_calendar, "calendar"),
         }
 
+        inicio_total = time.perf_counter()
+
         for nombre_archivo, (dataframe, prefijo_hoja) in exportaciones.items():
             ruta_archivo = os.path.join(self.output_dir, nombre_archivo)
             self.logger.info(
-                "Exportando archivo XLSX '%s' con %s filas",
-                ruta_archivo,
+                "Exportando '%s' (%s filas)...",
+                nombre_archivo,
                 len(dataframe),
             )
 
             try:
+                inicio = time.perf_counter()
                 dataframe_para_excel = self._sanear_dataframe_para_excel(dataframe)
+                self.logger.info(
+                    "Saneamiento de '%s' completado en %.1fs",
+                    nombre_archivo,
+                    time.perf_counter() - inicio,
+                )
                 self._exportar_dataframe_en_xlsx(
                     dataframe=dataframe_para_excel,
                     ruta_archivo=ruta_archivo,
@@ -207,10 +280,18 @@ class Carga:
                 self.logger.error("Error al exportar '%s': %s", nombre_archivo, error)
                 raise
 
-    def ejecutar_carga_completa(self) -> None:
+        self.logger.info(
+            "Exportacion XLSX total completada en %.1fs",
+            time.perf_counter() - inicio_total,
+        )
 
+    def ejecutar_carga_completa(self) -> None:
+        inicio_total = time.perf_counter()
         self.logger.info("===== Iniciando proceso de CARGA =====")
         self.cargar_sqlite()
         self.verificar_carga()
         self.exportar_xlsx()
-        self.logger.info("===== Proceso de CARGA finalizado correctamente =====")
+        self.logger.info(
+            "===== Proceso de CARGA finalizado en %.1fs =====",
+            time.perf_counter() - inicio_total,
+        )

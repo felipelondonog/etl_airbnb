@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 from carga import Carga
 from conexion_mongodb import ConexionMongoDB
 from extraccion import Extraccion
 from transformacion import Transformacion
 from logger_config import configurar_logger
+
+# Raiz del proyecto: dos niveles arriba de este archivo (src/main.py -> raiz/)
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def main() -> None:
@@ -26,7 +30,11 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    logger = configurar_logger(nombre_logger="extraccion_airbnb", logs_dir="logs")
+    logs_dir = PROJECT_ROOT / "logs"
+    output_dir = PROJECT_ROOT / "output"
+    db_path = output_dir / "airbnb.db"
+
+    logger = configurar_logger(nombre_logger="extraccion_airbnb", logs_dir=logs_dir)
     conexion = ConexionMongoDB(
         uri=args.uri,
         database_name=args.database_name,
@@ -53,7 +61,7 @@ def main() -> None:
             reviews_df,
         )
 
-        logger.info("=== Resultados de la transformación ===")
+        logger.info("=== Resultados de la transformacion ===")
         logger.info(
             "Listings transformado: %s filas, %s columnas",
             listings_clean.shape[0],
@@ -72,7 +80,7 @@ def main() -> None:
 
         if "price_category" in listings_clean.columns:
             categorias = listings_clean["price_category"].value_counts().to_dict()
-            logger.info("Categorías de precio en Listings: %s", categorias)
+            logger.info("Categorias de precio en Listings: %s", categorias)
 
         logger.info("=== Inicio de etapa de carga ===")
         cargador = Carga(
@@ -80,6 +88,8 @@ def main() -> None:
             df_reviews=reviews_clean,
             df_calendar=calendar_clean,
             logger=logger,
+            db_path=str(db_path),
+            output_dir=str(output_dir),
         )
         cargador.ejecutar_carga_completa()
         logger.info("=== Fin de etapa de carga ===")
