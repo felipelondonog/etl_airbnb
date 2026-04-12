@@ -6,4 +6,6 @@ __pycache__/
 *.pyd
 .venv/
 venv/
+output/*.db
+output/*.xlsx
 Taller 2 Proceso ETL con los dataset de Airbnb.pdf
