@@ -2,16 +2,6 @@
 
 Elaborado por: Felipe Londoño García, Marlon García Sepúlveda y Andrés Felipe Villa Calderón - Grupo 190304015-1
 
-Responsabilidades:
-
-Andrés Felipe Villa Calderón: 
-
-## Punto 2: Análisis Exploratorio de Datos (EDA) completo en Jupyter Notebook, incluyendo generación de gráficas, identificación de valores nulos, outliers, correlaciones y documentación de hallazgos.  
-
-## Punto 3: Implementación de la clase `Transformacion` con limpieza de datos, normalización de fechas, desanidado de `amenities`, tratamiento de outliers en `minimum_nights`, manejo de columnas vacías (price), y registro de logs.  
-## - Integración de la transformación en el flujo principal (`main.py`).
-
-
 Este proyecto implementa un flujo ETL para datos de Airbnb de Ciudad Autónoma de Buenos Aires:
 1. Extracción desde MongoDB.
 2. Transformación de cada colección.
