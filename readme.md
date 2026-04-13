@@ -1,6 +1,10 @@
 # PROCESO ETL CON DATASETS DE AIRBNB
 
-Elaborado por: Felipe Londoño García, Marlon García Sepúlveda y Andrés Felipe Villa Calderón - Grupo 190304015-1
+Elaborado por - Responsabilidades:
+- Felipe Londoño García: Fase de extracción, conexión de la base de datos y configuración del logger.
+- Marlon García Sepúlveda: Fase de carga a SQLite y exporte a archivos .xlsx, gestión de logs.
+- Andrés Felipe Villa Calderón: Fase de transformación y Ánalisis Exploratorio de Datos, gestión de logs.
+Grupo 190304015-1
 
 Este proyecto implementa un flujo ETL para datos de Airbnb de Ciudad Autónoma de Buenos Aires:
 1. Extracción desde MongoDB.

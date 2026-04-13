@@ -3,3 +3,5 @@ pymongo>=4.0.0
 numpy>=1.24.0
 openpyxl>=3.1.2
 xlsxwriter>=3.0.0
+matplotlib==3.10.8
+seaborn==0.13.2
